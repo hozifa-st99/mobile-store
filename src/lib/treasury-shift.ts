@@ -11,6 +11,7 @@ import {
   sumOpenShiftVaultDeposits,
 } from "@/lib/branch-vault";
 import { prisma } from "@/lib/prisma";
+import { isSuperAdminRole } from "@/lib/permissions";
 import {
   buildAllTreasuryTransactions,
   computeTreasuryBalance,
@@ -468,6 +469,15 @@ function roundMoney(value: number) {
   return Math.round(value * 100) / 100;
 }
 
+/** في سجل الورديات لا نعرض اسم سوبر أدمن — باقي الأدوار تظهر كالمعتاد */
+function shiftClosedByDisplayName(
+  user: { fullNameAr: string | null; username: string; role: string } | null
+): string | null {
+  if (!user) return null;
+  if (isSuperAdminRole(user.role)) return null;
+  return user.fullNameAr || user.username || null;
+}
+
 function accumulateTotalsByType(
   entries: { type: string; amount: number }[]
 ): TreasuryShiftTotalsByType {
@@ -534,7 +544,7 @@ export async function getTreasuryShiftDetails(
       totalOut: true,
       netAmount: true,
       entryCount: true,
-      user: { select: { fullNameAr: true, username: true } },
+      user: { select: { fullNameAr: true, username: true, role: true } },
       entries: {
         select: {
           entryKey: true,
@@ -561,7 +571,7 @@ export async function getTreasuryShiftDetails(
   return {
     shiftNumber: shift.shiftNumber,
     closedAt: shift.closedAt.toISOString(),
-    userName: shift.user?.fullNameAr || shift.user?.username || null,
+    userName: shiftClosedByDisplayName(shift.user),
     netSales,
     totalCash: roundMoney(shift.netAmount),
     totalExpenses: totalsByType.expenses,
@@ -616,7 +626,7 @@ export async function listTreasuryShifts(
       closedAt: { gte: from, lte: to },
     },
     include: {
-      user: { select: { fullNameAr: true, username: true } },
+      user: { select: { fullNameAr: true, username: true, role: true } },
     },
     orderBy: { closedAt: "desc" },
   });
@@ -629,7 +639,7 @@ export async function listTreasuryShifts(
     totalOut: row.totalOut,
     netAmount: row.netAmount,
     entryCount: row.entryCount,
-    userName: row.user?.fullNameAr || row.user?.username || null,
+    userName: shiftClosedByDisplayName(row.user),
   }));
 
   const summary = shifts.reduce(
