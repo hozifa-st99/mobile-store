@@ -26,7 +26,7 @@ import {
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 600;
+export const maxDuration = 300;
 
 async function readBackupFileHeader(filePath: string): Promise<Buffer> {
   const handle = await open(filePath, "r");
