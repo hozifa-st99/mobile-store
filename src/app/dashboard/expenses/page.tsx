@@ -70,7 +70,7 @@ function newListLine(): ListLineForm {
   };
 }
 
-function buildDepositedQuery(filter: ReportFilterState, shiftId: string) {
+function buildDepositedQuery(filter: ReportFilterState, shiftId: string, categoryKey: string) {
   const params = new URLSearchParams();
   if (filter.mode === "preset") {
     params.set("period", filter.period);
@@ -81,11 +81,12 @@ function buildDepositedQuery(filter: ReportFilterState, shiftId: string) {
     params.set("to", filter.to);
   }
   if (shiftId) params.set("shiftId", shiftId);
+  if (categoryKey) params.set("category", categoryKey);
   return params.toString();
 }
 
 export default function ExpensesPage() {
-  const { labels: categoryLabels } = useExpenseCategoryLabels();
+  const { labels: categoryLabels, categories: expenseCategories } = useExpenseCategoryLabels();
   const [documents, setDocuments] = useState<ExpenseDocument[]>([]);
   const [total, setTotal] = useState(0);
   const [documentCount, setDocumentCount] = useState(0);
@@ -95,6 +96,8 @@ export default function ExpensesPage() {
   const [shiftOptions, setShiftOptions] = useState<ShiftOption[]>([]);
   const [selectedShiftId, setSelectedShiftId] = useState("");
   const [appliedShiftId, setAppliedShiftId] = useState("");
+  const [selectedCategoryKey, setSelectedCategoryKey] = useState("");
+  const [appliedCategoryKey, setAppliedCategoryKey] = useState("");
   const [rangeLabel, setRangeLabel] = useState("");
   const [filter, setFilter] = useState<ReportFilterState>({
     mode: "preset",
@@ -139,14 +142,15 @@ export default function ExpensesPage() {
     setLoadingOpen(false);
   }, []);
 
-  const loadDeposited = useCallback(async (nextFilter: ReportFilterState, shiftId: string) => {
+  const loadDeposited = useCallback(
+    async (nextFilter: ReportFilterState, shiftId: string, categoryKey: string) => {
     setLoadingDeposited(true);
     const { ok, data } = await apiJson<{
       expenses?: DepositedExpense[];
       total?: number;
       range?: { label: string };
       shifts?: ShiftOption[];
-    }>(`/api/expenses/deposited?${buildDepositedQuery(nextFilter, shiftId)}`);
+    }>(`/api/expenses/deposited?${buildDepositedQuery(nextFilter, shiftId, categoryKey)}`);
     if (ok) {
       setDepositedExpenses(data.expenses || []);
       setDepositedTotal(data.total || 0);
@@ -154,12 +158,14 @@ export default function ExpensesPage() {
       setShiftOptions(data.shifts || []);
     }
     setLoadingDeposited(false);
-  }, []);
+  },
+  []);
 
   useEffect(() => {
     void loadOpenShift();
-    void loadDeposited(filter, "");
+    void loadDeposited(filter, "", "");
     setAppliedShiftId("");
+    setAppliedCategoryKey("");
   }, []);
 
   const handleAddSingle = async (e: React.FormEvent) => {
@@ -226,7 +232,8 @@ export default function ExpensesPage() {
 
   const applyDepositedFilters = () => {
     setAppliedShiftId(selectedShiftId);
-    void loadDeposited(filter, selectedShiftId);
+    setAppliedCategoryKey(selectedCategoryKey);
+    void loadDeposited(filter, selectedShiftId, selectedCategoryKey);
   };
 
   const updateListLine = (key: string, patch: Partial<ListLineForm>) => {
@@ -561,32 +568,54 @@ export default function ExpensesPage() {
       />
 
       <div className="glass-card p-4 mb-4">
-        <label className="block text-xs font-bold text-muted mb-2">تصفية بالوردية</label>
-        <div className="flex flex-col sm:flex-row gap-3 sm:items-end">
-          <select
-            value={selectedShiftId}
-            onChange={(e) => setSelectedShiftId(e.target.value)}
-            className="glass-input sm:max-w-xs"
-          >
-            <option value="">كل الورديات</option>
-            {shiftOptions.map((shift) => (
-              <option key={shift.id} value={shift.id}>
-                {shift.shiftNumber} —{" "}
-                {new Date(shift.closedAt).toLocaleDateString("ar-EG", {
-                  day: "numeric",
-                  month: "short",
-                  year: "numeric",
-                })}
-              </option>
-            ))}
-          </select>
+        <p className="text-xs font-bold text-muted mb-3">تصفية المصروفات الموردة</p>
+        <div className="flex flex-col sm:flex-row flex-wrap gap-3 sm:items-end">
+          <div className="sm:min-w-[200px] flex-1 sm:flex-none sm:max-w-xs">
+            <label className="block text-[11px] font-semibold text-muted mb-1.5">الوردية</label>
+            <select
+              value={selectedShiftId}
+              onChange={(e) => setSelectedShiftId(e.target.value)}
+              className="glass-input w-full"
+            >
+              <option value="">كل الورديات</option>
+              {shiftOptions.map((shift) => (
+                <option key={shift.id} value={shift.id}>
+                  {shift.shiftNumber} —{" "}
+                  {new Date(shift.closedAt).toLocaleDateString("ar-EG", {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="sm:min-w-[200px] flex-1 sm:flex-none sm:max-w-xs">
+            <label className="block text-[11px] font-semibold text-muted mb-1.5">نوع المصروف</label>
+            <select
+              value={selectedCategoryKey}
+              onChange={(e) => setSelectedCategoryKey(e.target.value)}
+              className="glass-input w-full"
+            >
+              <option value="">كل التصنيفات</option>
+              {expenseCategories.map((cat) => (
+                <option key={cat.key} value={cat.key}>
+                  {cat.nameAr}
+                </option>
+              ))}
+            </select>
+          </div>
           <button
             type="button"
             onClick={applyDepositedFilters}
-            disabled={selectedShiftId === appliedShiftId && !loadingDeposited}
+            disabled={
+              selectedShiftId === appliedShiftId &&
+              selectedCategoryKey === appliedCategoryKey &&
+              !loadingDeposited
+            }
             className="px-5 py-2.5 rounded-xl text-sm font-semibold bg-primary/25 border border-primary/40 text-primary-light hover:bg-primary/35 disabled:opacity-40"
           >
-            تطبيق الوردية
+            تطبيق التصفية
           </button>
         </div>
       </div>

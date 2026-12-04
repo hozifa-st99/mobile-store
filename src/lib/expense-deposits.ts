@@ -157,6 +157,7 @@ export async function listDepositedExpenses(
     to?: string | null;
     month?: string | null;
     shiftId?: string | null;
+    category?: string | null;
   }
 ): Promise<{
   range: { label: string };
@@ -194,10 +195,15 @@ export async function listDepositedExpenses(
   ]);
 
   const expenseIds = entries.map((e) => e.entryKey);
+  const categoryKey = params.category?.trim() || "";
   const expenseRows =
     expenseIds.length > 0
       ? await prisma.expense.findMany({
-          where: { id: { in: expenseIds }, branchId },
+          where: {
+            id: { in: expenseIds },
+            branchId,
+            ...(categoryKey ? { category: categoryKey } : {}),
+          },
           select: {
             id: true,
             documentId: true,
@@ -215,8 +221,11 @@ export async function listDepositedExpenses(
       : [];
 
   const expenseById = new Map(expenseRows.map((e) => [e.id, e]));
+  const visibleEntries = categoryKey
+    ? entries.filter((entry) => expenseById.has(entry.entryKey))
+    : entries;
 
-  const expenses: DepositedExpenseRow[] = entries.map((entry) => {
+  const expenses: DepositedExpenseRow[] = visibleEntries.map((entry) => {
     const expense = expenseById.get(entry.entryKey);
     return {
       id: entry.entryKey,

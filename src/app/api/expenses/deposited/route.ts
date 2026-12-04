@@ -16,6 +16,7 @@ export async function GET(request: NextRequest) {
       to: searchParams.get("to"),
       month: searchParams.get("month"),
       shiftId: searchParams.get("shiftId"),
+      category: searchParams.get("category"),
     });
 
     return NextResponse.json(result, {
