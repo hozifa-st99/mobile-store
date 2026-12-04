@@ -94,8 +94,8 @@ export default function SettingsPage() {
     ...(canUseAdminExportBackup
       ? [
           {
-            title: "تصدير نسخة احتياطية (مدير النظام)",
-            desc: "نسخة بدون جدول الحسابات — للأرشفة والتسليم؛ متاحة لمدير النظام (والسوبر أدمن)",
+            title: "تصدير نسخة احتياطية",
+            desc: "تنزيل نسخة من بيانات النظام وحفظها على جهازك",
             href: "/dashboard/settings/database-export",
             emoji: "📦",
             color: "#0ea5e9",
