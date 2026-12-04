@@ -85,7 +85,11 @@ export default function DatabaseBackupSettingsPage() {
         throw new Error(data.message || "تعذرت استعادة النسخة الاحتياطية");
       }
 
-      toast.success(data.message || "تمت الاستعادة بنجاح");
+      const safetyNote =
+        typeof data.preRestoreSafetyBackup === "string" && data.preRestoreSafetyBackup
+          ? ` — نسخة أمان محفوظة على السيرفر.`
+          : "";
+      toast.success((data.message || "تمت الاستعادة بنجاح") + safetyNote);
       setSelectedFile(null);
       setConfirmation("");
       setAcknowledged(false);
@@ -133,7 +137,8 @@ export default function DatabaseBackupSettingsPage() {
             <div>
               <h2 className="text-lg font-bold text-white">تنزيل نسخة احتياطية</h2>
               <p className="text-sm text-muted mt-1">
-                نسخة شاملة من كل البيانات: فواتير، مخزون، منتجات، مستخدمين، إعدادات، وتصنيفات.
+                نسخة شاملة من قاعدة البيانات: فواتير، مخزون، منتجات، مستخدمين، إعدادات، وتصنيفات.
+                ملفات الشعار المرفوعة على التخزين السحابي لا تدخل هذه النسخة.
               </p>
             </div>
           </div>
@@ -233,9 +238,10 @@ export default function DatabaseBackupSettingsPage() {
       <section className="glass-card p-5 mt-4 border border-border/60">
         <h3 className="text-sm font-bold text-white mb-2">ملاحظات تقنية</h3>
         <ul className="text-sm text-muted space-y-1.5 list-disc list-inside">
-          <li>النسخة تشمل كل جداول قاعدة البيانات حرفياً.</li>
-          <li>يجب أن يكون على السيرفر pg_dump و pg_restore (أدوات PostgreSQL).</li>
-          <li>يُفضّل إيقاف عمل الموظفين أثناء الاستعادة ثم إعادة تحميل الصفحة بعدها.</li>
+          <li>النسخة تشمل كل جداول PostgreSQL؛ الشعارات منفصلة على Supabase Storage.</li>
+          <li>يجب أن يكون على السيرفر pg_dump و pg_restore (أو PG_BIN_DIR / PG_DUMP_PATH).</li>
+          <li>قبل الاستعادة يُنشأ تلقائياً dump أمان على السيرفر؛ اختياري: متغير BACKUP_PRE_RESTORE_DIR لحفظه في مجلد ثابت.</li>
+          <li>حد رفع الاستعادة: 1 جيجابايت — يُفضّل إيقاف عمل الموظفين أثناء الاستعادة ثم إعادة تحميل الصفحة.</li>
         </ul>
       </section>
     </>

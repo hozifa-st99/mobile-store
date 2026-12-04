@@ -3,6 +3,7 @@ import { verifyAccessToken, TokenPayload } from "./auth";
 import {
   canManageUsers,
   hasScreenAccess,
+  isAdminRole,
   isSuperAdminRole,
   type ScreenKey,
 } from "./permissions";
@@ -82,6 +83,16 @@ export async function requireSuperAdmin(request: NextRequest) {
   if (result.error) return result;
   if (!isSuperAdminRole(result.auth.role)) {
     return { auth: null as null, error: forbiddenResponse("هذه الصلاحية للسوبر أدمن فقط") };
+  }
+  return result;
+}
+
+/** نسخة بدون جدول الحسابات — مدير النظام أو السوبر أدمن */
+export async function requireCompanyAdmin(request: NextRequest) {
+  const result = await requireCompanyAuth(request);
+  if (result.error) return result;
+  if (!isAdminRole(result.auth.role) && !isSuperAdminRole(result.auth.role)) {
+    return { auth: null as null, error: forbiddenResponse("هذه الصلاحية لمدير النظام أو السوبر أدمن") };
   }
   return result;
 }

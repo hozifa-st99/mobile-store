@@ -3,6 +3,7 @@
 import Link from "next/link";
 import PageHeader from "@/components/layout/PageHeader";
 import { em } from "@/components/ui/TableEmoji";
+import { isAdminRole } from "@/lib/permissions";
 import { useScreenAccess } from "@/hooks/use-screen-access";
 
 const settingsSections = [
@@ -82,13 +83,25 @@ const expenseCategoriesSection = {
 };
 
 export default function SettingsPage() {
-  const { isSuperAdmin, canAccessPath } = useScreenAccess();
+  const { isSuperAdmin, canAccessPath, role } = useScreenAccess();
+  const canUseAdminExportBackup = isAdminRole(role) || isSuperAdmin;
 
   const sections = [
     ...settingsSections.filter((section) => canAccessPath(section.href)),
     ...(canAccessPath(printSettingsSection.href) ? [printSettingsSection] : []),
     ...(canAccessPath(salesSettingsSection.href) ? [salesSettingsSection] : []),
     ...(canAccessPath(expenseCategoriesSection.href) ? [expenseCategoriesSection] : []),
+    ...(canUseAdminExportBackup
+      ? [
+          {
+            title: "تصدير نسخة احتياطية (مدير النظام)",
+            desc: "نسخة بدون جدول الحسابات — للأرشفة والتسليم؛ متاحة لمدير النظام (والسوبر أدمن)",
+            href: "/dashboard/settings/database-export",
+            emoji: "📦",
+            color: "#0ea5e9",
+          },
+        ]
+      : []),
     ...(isSuperAdmin
       ? [
           {

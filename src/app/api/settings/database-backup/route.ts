@@ -1,53 +1,61 @@
-import { mkdtemp, readFile, rm, stat, writeFile } from "fs/promises";
+import { createWriteStream } from "fs";
+import { copyFile, mkdtemp, open, rm } from "fs/promises";
 import { tmpdir } from "os";
 import { join } from "path";
+import { Readable } from "stream";
+import { pipeline } from "stream/promises";
+import type { ReadableStream as NodeReadableStream } from "stream/web";
 
 import { NextRequest, NextResponse } from "next/server";
 
 import { requireSuperAdmin } from "@/lib/api-auth";
 import {
   BACKUP_FILE_EXTENSION,
+  MAX_RESTORE_BYTES,
+  RESTORE_CONFIRMATION_TEXT,
+} from "@/lib/database-backup-constants";
+import {
   buildBackupFileName,
-  createDatabaseBackup,
+  createValidatedBackupWebReadable,
   isPgCustomBackupBuffer,
   restoreDatabaseBackup,
+  sanitizeBackupUploadFileName,
+  savePreRestoreSafetyBackup,
+  spawnDatabaseBackupStream,
 } from "@/lib/database-backup";
-import { RESTORE_CONFIRMATION_TEXT } from "@/lib/database-backup-constants";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 300;
+export const maxDuration = 600;
 
-const MAX_RESTORE_BYTES = 512 * 1024 * 1024;
+async function readBackupFileHeader(filePath: string): Promise<Buffer> {
+  const handle = await open(filePath, "r");
+  try {
+    const header = Buffer.alloc(5);
+    const { bytesRead } = await handle.read(header, 0, 5, 0);
+    return header.subarray(0, bytesRead);
+  } finally {
+    await handle.close();
+  }
+}
 
 export async function GET(request: NextRequest) {
   const { error } = await requireSuperAdmin(request);
   if (error) return error;
 
-  const tempDir = await mkdtemp(join(tmpdir(), "mobile-store-backup-"));
   const fileName = buildBackupFileName();
-  const filePath = join(tempDir, fileName);
 
   try {
-    await createDatabaseBackup(filePath);
-    const info = await stat(filePath);
-    if (info.size <= 0) {
-      return NextResponse.json({ message: "فشل إنشاء النسخة الاحتياطية — الملف فارغ" }, { status: 500 });
-    }
+    const backup = await spawnDatabaseBackupStream();
+    const body = createValidatedBackupWebReadable(backup);
 
-    const buffer = await readFile(filePath);
-    if (!isPgCustomBackupBuffer(buffer)) {
-      return NextResponse.json({ message: "ملف النسخة الاحتياطية غير صالح" }, { status: 500 });
-    }
-
-    return new NextResponse(buffer, {
+    return new NextResponse(body, {
       status: 200,
       headers: {
         "Content-Type": "application/octet-stream",
         "Content-Disposition": `attachment; filename="${fileName}"`,
-        "Content-Length": String(buffer.length),
         "Cache-Control": "no-store",
-        "X-Backup-Size": String(buffer.length),
+        "Transfer-Encoding": "chunked",
       },
     });
   } catch (err) {
@@ -56,8 +64,6 @@ export async function GET(request: NextRequest) {
       { message: err instanceof Error ? err.message : "تعذر إنشاء النسخة الاحتياطية" },
       { status: 500 }
     );
-  } finally {
-    await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
@@ -66,6 +72,8 @@ export async function POST(request: NextRequest) {
   if (error) return error;
 
   let tempDir = "";
+  let preRestoreStoredPath: string | null = null;
+
   try {
     const formData = await request.formData();
     const file = formData.get("file");
@@ -96,35 +104,63 @@ export async function POST(request: NextRequest) {
 
     if (file.size > MAX_RESTORE_BYTES) {
       return NextResponse.json(
-        { message: "حجم الملف أكبر من الحد المسموح (512 ميجابايت)" },
+        {
+          message: `حجم الملف أكبر من الحد المسموح (${Math.round(MAX_RESTORE_BYTES / (1024 * 1024))} ميجابايت)`,
+        },
         { status: 400 }
       );
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    if (!isPgCustomBackupBuffer(buffer)) {
+    tempDir = await mkdtemp(join(tmpdir(), "mobile-store-restore-"));
+
+    const safetyFileName = `pre-restore-${buildBackupFileName()}`;
+    const safetyBackupPath = join(tempDir, safetyFileName);
+    await savePreRestoreSafetyBackup(safetyBackupPath);
+
+    const preRestoreDir = process.env.BACKUP_PRE_RESTORE_DIR?.trim();
+    if (preRestoreDir) {
+      const { mkdir } = await import("fs/promises");
+      await mkdir(preRestoreDir, { recursive: true });
+      preRestoreStoredPath = join(preRestoreDir, safetyFileName);
+      await copyFile(safetyBackupPath, preRestoreStoredPath);
+    }
+
+    const safeName = sanitizeBackupUploadFileName(file.name);
+    const restorePath = join(tempDir, safeName);
+
+    const webStream = file.stream();
+    await pipeline(
+      Readable.fromWeb(webStream as unknown as NodeReadableStream),
+      createWriteStream(restorePath)
+    );
+
+    const header = await readBackupFileHeader(restorePath);
+    if (!isPgCustomBackupBuffer(header)) {
       return NextResponse.json(
         { message: "ملف النسخة الاحتياطية غير صالح — استخدم ملفاً تم تنزيله من هذه الشاشة" },
         { status: 400 }
       );
     }
 
-    tempDir = await mkdtemp(join(tmpdir(), "mobile-store-restore-"));
-    const restorePath = join(tempDir, file.name);
-    await writeFile(restorePath, buffer);
-
     await restoreDatabaseBackup(restorePath);
+
+    const { stat } = await import("fs/promises");
+    const restoredInfo = await stat(restorePath);
 
     return NextResponse.json({
       message: "تمت استعادة قاعدة البيانات بنجاح. يُفضّل إعادة تحميل الصفحة.",
-      restoredBytes: buffer.length,
+      restoredBytes: restoredInfo.size,
+      preRestoreSafetyBackup: preRestoreStoredPath,
     });
   } catch (err) {
     console.error("database backup restore:", err);
-    return NextResponse.json(
-      { message: err instanceof Error ? err.message : "تعذرت استعادة النسخة الاحتياطية" },
-      { status: 500 }
-    );
+    const message = err instanceof Error ? err.message : "تعذرت استعادة النسخة الاحتياطية";
+    const body: { message: string; preRestoreSafetyBackup?: string | null } = { message };
+    if (preRestoreStoredPath) {
+      body.preRestoreSafetyBackup = preRestoreStoredPath;
+      body.message = `${message} — وُجدت نسخة أمان للبيانات قبل محاولة الاستعادة على السيرفر.`;
+    }
+    return NextResponse.json(body, { status: 500 });
   } finally {
     if (tempDir) {
       await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);

@@ -136,6 +136,13 @@ function isSuperAdminOnlySettingsPath(pathname: string): boolean {
   );
 }
 
+function isCompanyAdminBackupExportPath(pathname: string): boolean {
+  return (
+    pathname === "/dashboard/settings/database-export" ||
+    pathname.startsWith("/dashboard/settings/database-export/")
+  );
+}
+
 export function canAccessPathname(
   role: string,
   allowedScreens: AllowedScreens | undefined,
@@ -147,6 +154,10 @@ export function canAccessPathname(
 
   if (isSuperAdminOnlySettingsPath(pathname)) {
     return isSuperAdminRole(role);
+  }
+
+  if (isCompanyAdminBackupExportPath(pathname)) {
+    return isAdminRole(role) || isSuperAdminRole(role);
   }
 
   const key = pathnameToScreenKey(pathname);
