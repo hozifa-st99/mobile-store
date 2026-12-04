@@ -236,6 +236,16 @@ export default function ExpensesPage() {
     void loadDeposited(filter, selectedShiftId, selectedCategoryKey);
   };
 
+  const clearDepositedSubFilters = () => {
+    setSelectedShiftId("");
+    setSelectedCategoryKey("");
+    setAppliedShiftId("");
+    setAppliedCategoryKey("");
+    void loadDeposited(filter, "", "");
+  };
+
+  const hasAppliedDepositedSubFilter = Boolean(appliedShiftId || appliedCategoryKey);
+
   const updateListLine = (key: string, patch: Partial<ListLineForm>) => {
     setListForm((prev) => ({
       ...prev,
@@ -617,6 +627,16 @@ export default function ExpensesPage() {
           >
             تطبيق التصفية
           </button>
+          {hasAppliedDepositedSubFilter ? (
+            <button
+              type="button"
+              onClick={clearDepositedSubFilters}
+              disabled={loadingDeposited}
+              className="px-5 py-2.5 rounded-xl text-sm font-semibold border border-border bg-background-input/50 text-muted hover:text-white hover:bg-background-input disabled:opacity-40"
+            >
+              إلغاء التصفية
+            </button>
+          ) : null}
         </div>
       </div>
 
