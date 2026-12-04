@@ -3,6 +3,7 @@ export type VaultCashSource = "shift" | "vault";
 export type BranchVaultMovementType =
   | "shift_deposit"
   | "open_shift_deposit"
+  | "shift_deficit_settlement"
   | "purchase_payment"
   | "purchase_debt_payment"
   | "manual_deposit"
@@ -11,6 +12,7 @@ export type BranchVaultMovementType =
 export const BRANCH_VAULT_TYPE_LABELS: Record<BranchVaultMovementType, string> = {
   shift_deposit: "توريد من وردية",
   open_shift_deposit: "توريد من وردية مفتوحة",
+  shift_deficit_settlement: "تسوية عجز وردية",
   purchase_payment: "دفع فاتورة مشتريات",
   purchase_debt_payment: "سداد أجل مشتريات",
   manual_deposit: "إيداع",
@@ -25,6 +27,7 @@ export function parseBranchVaultMovementType(value: unknown): BranchVaultMovemen
   if (
     value === "shift_deposit" ||
     value === "open_shift_deposit" ||
+    value === "shift_deficit_settlement" ||
     value === "purchase_payment" ||
     value === "purchase_debt_payment" ||
     value === "manual_deposit" ||

@@ -5,7 +5,9 @@ import {
   computeBranchVaultBalance,
   depositOpenShiftCashToVault,
   depositShiftCashToVault,
+  getOpenShiftPeriodStart,
   listOpenShiftVaultDeposits,
+  recordOpenShiftDeficitSettlement,
   sumOpenShiftVaultDeposits,
 } from "@/lib/branch-vault";
 import { prisma } from "@/lib/prisma";
@@ -51,6 +53,64 @@ async function getDepositedEntryKeys(db: Db, branchId: string): Promise<Set<stri
     select: { entryKey: true },
   });
   return new Set(rows.map((row) => row.entryKey));
+}
+
+export function shiftDeficitSettlementEntryKey(movementId: string) {
+  return `shift-settlement-${movementId}`;
+}
+
+async function buildShiftDeficitSettlementTransactions(
+  db: Db,
+  branchId: string,
+  depositedKeys: Set<string>
+): Promise<TreasuryTransaction[]> {
+  const since = await getOpenShiftPeriodStart(db, branchId);
+  const rows = await db.branchVaultMovement.findMany({
+    where: {
+      branchId,
+      type: "shift_deficit_settlement",
+      movementDate: { gt: since },
+    },
+    orderBy: [{ movementDate: "asc" }, { createdAt: "asc" }],
+  });
+
+  return rows
+    .filter((row) => !depositedKeys.has(shiftDeficitSettlementEntryKey(row.id)))
+    .map((row) => ({
+      id: shiftDeficitSettlementEntryKey(row.id),
+      type: "shift_deficit_settlement" as const,
+      typeLabel: "تسوية عجز من خزنة الفرع",
+      direction: "in" as const,
+      amount: row.amount,
+      signedAmount: row.amount,
+      date: row.movementDate.toISOString(),
+      createdAt: row.createdAt.toISOString(),
+      documentNumber: row.documentNumber || row.id.slice(0, 8),
+      description: row.description,
+      detailUrl: "/dashboard/treasury/vault",
+      paymentMethod: "نقدي — خزنة الفرع",
+    }));
+}
+
+async function buildPendingTreasuryLedger(db: Db, branchId: string) {
+  const [allRows, depositedKeys] = await Promise.all([
+    buildAllTreasuryTransactions(branchId),
+    getDepositedEntryKeys(db, branchId),
+  ]);
+  const settlements = await buildShiftDeficitSettlementTransactions(db, branchId, depositedKeys);
+  const pendingLedger = [
+    ...allRows.filter((row) => !depositedKeys.has(row.id)),
+    ...settlements,
+  ];
+  return { pendingLedger, depositedKeys };
+}
+
+function computeRemainingToDeposit(
+  pendingLedger: TreasuryTransaction[],
+  vaultDeposited: number
+) {
+  const grossNet = summarizeTreasuryTransactions(pendingLedger).netInPeriod;
+  return roundMoney(grossNet - vaultDeposited);
 }
 
 function entryRowToTransaction(row: {
@@ -114,15 +174,14 @@ export async function computeOpenShiftCashAvailability(branchId: string): Promis
   remainingToDeposit: number;
   pendingEntryCount: number;
 }> {
-  const [allRows, depositedKeys, vaultDeposited] = await Promise.all([
-    buildAllTreasuryTransactions(branchId),
-    getDepositedEntryKeys(prisma, branchId),
+  const [pendingBundle, vaultDeposited] = await Promise.all([
+    buildPendingTreasuryLedger(prisma, branchId),
     sumOpenShiftVaultDeposits(prisma, branchId),
   ]);
 
-  const pendingLedger = allRows.filter((row) => !depositedKeys.has(row.id));
+  const { pendingLedger } = pendingBundle;
   const grossNet = summarizeTreasuryTransactions(pendingLedger).netInPeriod;
-  const remainingToDeposit = roundMoney(grossNet - vaultDeposited);
+  const remainingToDeposit = computeRemainingToDeposit(pendingLedger, vaultDeposited);
 
   return {
     grossNet,
@@ -130,6 +189,48 @@ export async function computeOpenShiftCashAvailability(branchId: string): Promis
     remainingToDeposit,
     pendingEntryCount: pendingLedger.length,
   };
+}
+
+export async function settleOpenShiftDeficitFromVault(
+  branchId: string,
+  userId: string | null,
+  notes?: string | null
+): Promise<{
+  documentNumber: string;
+  amount: number;
+  remainingToDeposit: number;
+  vaultBalance: number;
+}> {
+  const availability = await computeOpenShiftCashAvailability(branchId);
+  if (availability.remainingToDeposit >= -0.0001) {
+    throw new Error("SHIFT_NOT_NEGATIVE");
+  }
+
+  const deficit = roundMoney(-availability.remainingToDeposit);
+
+  return prisma.$transaction(async (tx) => {
+    const movement = await recordOpenShiftDeficitSettlement(tx, {
+      branchId,
+      amount: deficit,
+      userId,
+      notes,
+    });
+
+    const [vaultBalance, nextAvailability] = await Promise.all([
+      computeBranchVaultBalance(tx, branchId),
+      buildPendingTreasuryLedger(tx, branchId).then(async ({ pendingLedger }) => {
+        const vaultDeposited = await sumOpenShiftVaultDeposits(tx, branchId);
+        return computeRemainingToDeposit(pendingLedger, vaultDeposited);
+      }),
+    ]);
+
+    return {
+      documentNumber: movement.documentNumber || "",
+      amount: deficit,
+      remainingToDeposit: nextAvailability,
+      vaultBalance,
+    };
+  });
 }
 
 export async function depositOpenShiftToVault(
@@ -196,9 +297,8 @@ export async function buildTreasuryShiftView(
   const dateRange = buildDateRange(options?.dateFrom, options?.dateTo);
   const depositedLimit = Math.min(500, Math.max(1, options?.depositedLimit ?? 300));
 
-  const [allRows, depositedKeys, currentBalance, depositedRows, vaultDepositRows] = await Promise.all([
-    buildAllTreasuryTransactions(branchId),
-    getDepositedEntryKeys(prisma, branchId),
+  const [pendingBundle, currentBalance, depositedRows, vaultDepositRows] = await Promise.all([
+    buildPendingTreasuryLedger(prisma, branchId),
     computeTreasuryBalance(prisma, branchId),
     prisma.treasuryShiftEntry.findMany({
       where: {
@@ -211,7 +311,7 @@ export async function buildTreasuryShiftView(
     listOpenShiftVaultDeposits(prisma, branchId),
   ]);
 
-  const pendingLedger = allRows.filter((row) => !depositedKeys.has(row.id));
+  const pendingLedger = pendingBundle.pendingLedger;
   const vaultTransactions = vaultDepositRows.map(openShiftVaultDepositToTransaction);
   const pendingDisplay = [...pendingLedger, ...vaultTransactions].sort((a, b) =>
     compareNewestDocumentFirst(a.date, a.createdAt, b.date, b.createdAt)
@@ -246,19 +346,17 @@ export async function closeTreasuryShift(
   branchId: string,
   userId: string | null
 ): Promise<{ shiftNumber: string; entryCount: number; netAmount: number }> {
-  const [allRows, depositedKeys] = await Promise.all([
-    buildAllTreasuryTransactions(branchId),
-    getDepositedEntryKeys(prisma, branchId),
-  ]);
-
-  const pending = allRows.filter((row) => !depositedKeys.has(row.id));
+  const { pendingLedger: pending } = await buildPendingTreasuryLedger(prisma, branchId);
   if (pending.length === 0) {
     throw new Error("NO_PENDING_ENTRIES");
   }
 
   const totals = summarizeTreasuryTransactions(pending);
   const vaultDeposited = await sumOpenShiftVaultDeposits(prisma, branchId);
-  const remainingNet = roundMoney(totals.netInPeriod - vaultDeposited);
+  const remainingNet = computeRemainingToDeposit(pending, vaultDeposited);
+  if (remainingNet < -0.0001) {
+    throw new Error("SHIFT_NET_NEGATIVE");
+  }
   const closedAt = new Date();
 
   return prisma.$transaction(async (tx) => {

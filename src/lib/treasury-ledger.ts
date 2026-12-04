@@ -19,7 +19,8 @@ export type TreasuryTransactionType =
   | "purchase_receivable_collection"
   | "purchase_return_expense_recovery"
   | "expense"
-  | "open_shift_deposit";
+  | "open_shift_deposit"
+  | "shift_deficit_settlement";
 
 export interface TreasuryTransaction {
   id: string;

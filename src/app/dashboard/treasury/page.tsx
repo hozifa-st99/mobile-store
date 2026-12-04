@@ -163,6 +163,8 @@ export default function TreasuryPage() {
   const [depositAmount, setDepositAmount] = useState("");
   const [depositNotes, setDepositNotes] = useState("");
   const [depositing, setDepositing] = useState(false);
+  const [negativeCloseModalOpen, setNegativeCloseModalOpen] = useState(false);
+  const [settlingDeficit, setSettlingDeficit] = useState(false);
 
   const load = useCallback(async (from: string, to: string) => {
     setLoading(true);
@@ -185,12 +187,36 @@ export default function TreasuryPage() {
     setAppliedDates({ dateFrom: "", dateTo: "" });
   };
 
+  const executeCloseShift = async () => {
+    setClosing(true);
+    const { ok, data } = await apiJson<{ message?: string; shiftNumber?: string; code?: string }>(
+      "/api/treasury/close-shift",
+      { method: "POST" }
+    );
+    setClosing(false);
+
+    if (ok) {
+      toast.success(data.message || "تم تقفيل الوردية");
+      void load(appliedDates.dateFrom, appliedDates.dateTo);
+      return true;
+    }
+
+    if (data.code === "SHIFT_NET_NEGATIVE") {
+      setNegativeCloseModalOpen(true);
+    } else {
+      toast.error(data.message || "تعذر تقفيل الوردية");
+    }
+    return false;
+  };
+
   const handleCloseShift = async () => {
-    const pendingLedgerCount = pendingTransactions.filter(
-      (tx) => tx.type !== "open_shift_deposit"
-    ).length;
     if (pendingLedgerCount === 0) {
       toast.warning("لا توجد حركات لم تُورد بعد");
+      return;
+    }
+
+    if (remainingToDeposit < -0.0001) {
+      setNegativeCloseModalOpen(true);
       return;
     }
 
@@ -204,20 +230,35 @@ export default function TreasuryPage() {
     );
     if (!confirmed) return;
 
-    setClosing(true);
-    const { ok, data } = await apiJson<{ message?: string; shiftNumber?: string }>(
-      "/api/treasury/close-shift",
-      { method: "POST" }
-    );
-    setClosing(false);
+    await executeCloseShift();
+  };
 
-    if (ok) {
-      toast.success(data.message || "تم تقفيل الوردية");
-      void load(appliedDates.dateFrom, appliedDates.dateTo);
-      return;
+  const handleSettleDeficitFromVault = async () => {
+    setSettlingDeficit(true);
+    try {
+      const { ok, data } = await apiJson<{
+        message?: string;
+        remainingToDeposit?: number;
+      }>("/api/treasury/settle-shift-deficit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!ok) {
+        toast.error(data.message || "تعذر السحب من خزنة الفرع");
+        return;
+      }
+      toast.success(data.message || "تمت التسوية من خزنة الفرع");
+      setNegativeCloseModalOpen(false);
+      await load(appliedDates.dateFrom, appliedDates.dateTo);
+      if (typeof data.remainingToDeposit === "number" && data.remainingToDeposit < -0.0001) {
+        toast.warning("ما زال هناك عجز — لم يُقفل التقفيل");
+        return;
+      }
+      await executeCloseShift();
+    } finally {
+      setSettlingDeficit(false);
     }
-
-    toast.error(data.message || "تعذر تقفيل الوردية");
   };
 
   const handleDepositToVault = async () => {
@@ -492,6 +533,50 @@ export default function TreasuryPage() {
               className="px-5 py-2.5 rounded-xl text-sm font-bold bg-accent-green/25 border border-accent-green/40 text-accent-green hover:bg-accent-green/35 disabled:opacity-40"
             >
               {depositing ? "جاري التوريد..." : "تأكيد التوريد"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        open={negativeCloseModalOpen}
+        onClose={() => !settlingDeficit && !closing && setNegativeCloseModalOpen(false)}
+        title="لا يمكن تقفيل الوردية — رصيد سالب"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-red-500/35 bg-red-500/10 p-4 text-sm">
+            <p className="text-white font-bold mb-2">الباقي للتوريد سالب</p>
+            <p className="text-muted leading-relaxed">
+              صافي الوردية المفتوحة:{" "}
+              <strong className="text-red-300 tabular-nums">
+                {formatAmountExact(remainingToDeposit)} ج.م
+              </strong>
+              . لا يمكن التقفيل قبل تسوية العجز أو استكمال الوردية حتى يصبح الرقم صفراً أو موجباً.
+            </p>
+          </div>
+
+          <p className="text-xs text-muted leading-relaxed">
+            يمكنك إبقاء الوردية مفتوحة كما هي، أو سحب مبلغ العجز من خزنة الفرع (يُسجَّل كتسوية عجز
+            وردية في خزنة الفرع ثم يُكمَّل التقفيل).
+          </p>
+
+          <div className="flex flex-col sm:flex-row gap-2 justify-end pt-2">
+            <button
+              type="button"
+              onClick={() => setNegativeCloseModalOpen(false)}
+              disabled={settlingDeficit || closing}
+              className="px-4 py-2.5 rounded-xl text-sm font-bold text-white border border-border hover:bg-white/5 disabled:opacity-40"
+            >
+              إبقاء الوردية مفتوحة
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSettleDeficitFromVault()}
+              disabled={settlingDeficit || closing}
+              className="px-5 py-2.5 rounded-xl text-sm font-bold bg-accent-orange/25 border border-accent-orange/40 text-accent-orange hover:bg-accent-orange/35 disabled:opacity-40"
+            >
+              {settlingDeficit ? "جاري التسوية..." : "سحب العجز من خزنة الفرع والتقفيل"}
             </button>
           </div>
         </div>

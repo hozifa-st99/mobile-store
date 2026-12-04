@@ -106,7 +106,7 @@ export async function depositShiftCashToVault(
   });
 }
 
-async function getOpenShiftPeriodStart(db: Db, branchId: string): Promise<Date> {
+export async function getOpenShiftPeriodStart(db: Db, branchId: string): Promise<Date> {
   const lastShift = await db.treasuryShift.findFirst({
     where: { branchId },
     orderBy: { closedAt: "desc" },
@@ -249,8 +249,51 @@ function vaultDetailUrl(referenceType: string | null, referenceId: string | null
   if (!referenceType || !referenceId) return null;
   if (referenceType === "treasury_shift") return `/dashboard/treasury/deposits?shift=${referenceId}`;
   if (referenceType === "open_treasury_shift") return `/dashboard/treasury`;
+  if (referenceType === "open_shift_deficit") return `/dashboard/treasury`;
   if (referenceType === "purchase") return `/dashboard/purchases/${referenceId}`;
   return null;
+}
+
+async function allocateShiftDeficitSettlementNumber(db: Db, branchId: string): Promise<string> {
+  const since = await getOpenShiftPeriodStart(db, branchId);
+  const count = await db.branchVaultMovement.count({
+    where: {
+      branchId,
+      type: "shift_deficit_settlement",
+      movementDate: { gt: since },
+    },
+  });
+  return `TS-${String(count + 1).padStart(4, "0")}`;
+}
+
+/** سحب من خزنة الفرع لتغطية عجز الوردية المفتوحة — للتقفيل فقط */
+export async function recordOpenShiftDeficitSettlement(
+  db: Db,
+  params: {
+    branchId: string;
+    amount: number;
+    userId?: string | null;
+    notes?: string | null;
+  }
+) {
+  const amount = roundMoney(params.amount);
+  if (amount <= 0) {
+    throw new Error("INVALID_VAULT_AMOUNT");
+  }
+
+  const documentNumber = await allocateShiftDeficitSettlementNumber(db, params.branchId);
+  return recordBranchVaultMovement(db, {
+    branchId: params.branchId,
+    type: "shift_deficit_settlement",
+    direction: "out",
+    amount,
+    referenceType: "open_shift_deficit",
+    referenceId: params.branchId,
+    documentNumber,
+    description: `تسوية عجز الوردية المفتوحة (${documentNumber})`,
+    notes: params.notes ?? null,
+    createdByUserId: params.userId ?? null,
+  });
 }
 
 export async function listBranchVaultMovements(
