@@ -632,9 +632,11 @@ export default function ExpensesPage() {
               type="button"
               onClick={clearDepositedSubFilters}
               disabled={loadingDeposited}
-              className="px-5 py-2.5 rounded-xl text-sm font-semibold border border-border bg-background-input/50 text-muted hover:text-white hover:bg-background-input disabled:opacity-40"
+              title="إلغاء التصفية"
+              aria-label="إلغاء التصفية"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-red-500/30 text-red-400 text-base hover:bg-red-500/10 disabled:opacity-40"
             >
-              إلغاء التصفية
+              ✕
             </button>
           ) : null}
         </div>
