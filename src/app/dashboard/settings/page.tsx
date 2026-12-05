@@ -94,7 +94,7 @@ export default function SettingsPage() {
     ...(canUseAdminExportBackup
       ? [
           {
-            title: "تصدير نسخة احتياطية",
+            title: "تصدير نسخة احتياطية (خاص بالأدمن)",
             desc: "تنزيل نسخة من بيانات النظام وحفظها على جهازك",
             href: "/dashboard/settings/database-export",
             emoji: "📦",
@@ -105,7 +105,7 @@ export default function SettingsPage() {
     ...(isSuperAdmin
       ? [
           {
-            title: "النسخ الاحتياطي",
+            title: "النسخ الاحتياطي (نسخة كاملة)",
             desc: "نسخة كاملة من قاعدة البيانات — تنزيل على اللاب توب أو استعادتها على السيرفر",
             href: "/dashboard/settings/database-backup",
             emoji: "💾",
